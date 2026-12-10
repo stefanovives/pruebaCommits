@@ -69,6 +69,14 @@ DIRS = {
     "aba": (0, 1),
 }
 
+TECLAS = {
+    pygame.K_LEFT: "izq", pygame.K_a: "izq",
+    pygame.K_RIGHT: "der", pygame.K_d: "der",
+    pygame.K_UP: "arr", pygame.K_w: "arr",
+    pygame.K_DOWN: "aba", pygame.K_s: "aba",
+}
+
+DURACION_SUSTO = 7 * FPS  # frames que duran los fantasmas asustados
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +139,78 @@ class Laberinto:
                                    (x * TILE + TILE // 2, y * TILE + TILE // 2), 8)
 
 
+# ---------------------------------------------------------------------------
+# Entidad que se mueve de casilla en casilla con animación suave
+# ---------------------------------------------------------------------------
+class Movil:
+    def __init__(self, pos, velocidad):
+        self.pos = pos            # casilla actual
+        self.destino = pos        # casilla hacia la que va
+        self.progreso = 0.0       # 0..1 entre pos y destino
+        self.dir = (0, 0)
+        self.velocidad = velocidad  # casillas por frame
+
+    def pos_pixel(self):
+        x0, y0 = self.pos
+        x1, y1 = self.destino
+        # Evitar que el dibujo cruce la pantalla al usar el túnel
+        if abs(x1 - x0) > 1:
+            x1 = x0 + self.dir[0]
+        x = x0 + (x1 - x0) * self.progreso
+        y = y0 + (y1 - y0) * self.progreso
+        return x * TILE + TILE // 2, y * TILE + TILE // 2
+
+    def avanzar(self):
+        """Devuelve True cuando llega a una casilla nueva."""
+        if self.destino == self.pos:
+            return True
+        self.progreso += self.velocidad
+        if self.progreso >= 1:
+            self.pos = self.destino
+            self.progreso = 0.0
+            return True
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Jugador
+# ---------------------------------------------------------------------------
+class Jugador(Movil):
+    def __init__(self, pos):
+        super().__init__(pos, 0.12)
+        self.siguiente = None
+        self.mirando = (1, 0)
+        self.boca = 0
+
+    def actualizar(self, lab):
+        if self.avanzar():
+            x, y = self.pos
+            # Intentar girar a la dirección pedida
+            if self.siguiente:
+                dx, dy = DIRS[self.siguiente]
+                if lab.libre(x + dx, y + dy):
+                    self.dir = (dx, dy)
+            dx, dy = self.dir
+            if self.dir != (0, 0) and lab.libre(x + dx, y + dy):
+                self.destino = ((x + dx) % COLS, y + dy)
+                self.mirando = self.dir
+            else:
+                self.destino = self.pos
+        if self.destino != self.pos:
+            self.boca += 1
+
+    def dibujar(self, pantalla):
+        cx, cy = self.pos_pixel()
+        radio = TILE // 2 - 2
+        apertura = abs(math.sin(self.boca * 0.25)) * 40 + 5  # grados
+        angulo = math.degrees(math.atan2(-self.mirando[1], self.mirando[0]))
+        puntos = [(cx, cy)]
+        for a in range(int(angulo + apertura), int(angulo + 360 - apertura) + 1, 10):
+            rad = math.radians(a)
+            puntos.append((cx + radio * math.cos(rad), cy - radio * math.sin(rad)))
+        pygame.draw.polygon(pantalla, AMARILLO, puntos)
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -153,12 +233,31 @@ class Juego:
         self.vidas = 3
         self.estado = "jugando"   # jugando | pausa | ganado | perdido
         self.frame = 0
+        self.colocar_personajes()
+
+    def colocar_personajes(self):
+        self.jugador = Jugador(self.lab.inicio_jugador)
+
+    # --- lógica -----------------------------------------------------------
+    def actualizar(self):
+        self.frame += 1
+        self.jugador.actualizar(self.lab)
+        pos = self.jugador.pos
+
+        if pos in self.lab.puntos:
+            self.lab.puntos.remove(pos)
+            self.puntos += 10
 
     # --- dibujo -----------------------------------------------------------
 
     def dibujar(self):
         self.pantalla.fill(NEGRO)
         self.lab.dibujar(self.pantalla, self.frame)
+        self.jugador.dibujar(self.pantalla)
+
+        # marcador
+        base = FILAS * TILE + 12
+        self.pantalla.blit(self.fuente.render(f"Puntos: {self.puntos}", True, BLANCO), (10, base))
 
         pygame.display.flip()
 
@@ -173,6 +272,9 @@ class Juego:
                     if e.key == pygame.K_ESCAPE:
                         pygame.quit()
                         sys.exit()
+                    elif e.key in TECLAS:
+                        self.jugador.siguiente = TECLAS[e.key]
+            self.actualizar()
             self.dibujar()
             self.reloj.tick(FPS)
 
